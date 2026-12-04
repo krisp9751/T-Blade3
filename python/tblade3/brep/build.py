@@ -8,8 +8,11 @@ is why the bodies are not cut out of each other.
 1. **Flow path.** ``hub.<cn>.sldcrv`` and ``casing.<cn>.sldcrv`` are (x, r) curves, interpolated by cubic
    B-splines (as udpTblade's ``tbStreamlineCap``) and revolved about x. The same revolved surface bounds
    the hub wedge, the passage and the blade root.
-2. **Blade.** A bicubic surface through all section points (udpTblade: ``EG_approximate``, natural ends),
-   split at the LE into suction and pressure faces. The hub (tip) section is first moved radially onto the
+2. **Blade.** A bicubic surface through all section points (udpTblade: ``EG_approximate``), split at the
+   LE into suction and pressure faces. Along the section (u) the ends are periodic, so the surface is C2
+   across the trailing edge where the section closes; natural ends there (EGADS's) left a ~4 degree crease
+   on the TCT rotor, which a root fillet tangent to both sides cannot close over (HANGAR audit note A32).
+   Spanwise (v) the ends are natural, as EGADS's. The hub (tip) section is first moved radially onto the
    hub (casing) streamline when it lies within ``cap_tol`` of it (T-Blade3 leaves it up to 0.016 mm off on
    the TCT rotor), so the root edge lies on the hub surface. A tip off the casing (tip gap) is closed by
    the revolved tip meanline.
@@ -234,7 +237,7 @@ def blade_surface(geo: Geometry, hub: Streamline, casing: Streamline, opts: Buil
         else:
             tip_on_casing = False
             notes.append(f"blade tip is {dist:.3g} off the casing (tip gap): closed by its own streamsurface")
-    srf, si = nurbs.interpolate_surface(grid, "natural", "natural")
+    srf, si = nurbs.interpolate_surface(grid, "periodic", "natural")
     npt = grid.shape[0]
     return BladeSurface(raw, grid, srf, si, float(si.u.params[npt // 2]), projections, tip_on_casing)
 

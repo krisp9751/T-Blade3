@@ -80,3 +80,37 @@ def test_unique_knots_roundtrip():
     vals, mults = nurbs.unique_knots(k)
     assert list(mults) == [4, 1, 1, 4]
     assert np.array_equal(nurbs.expand_knots(vals, mults), k)
+
+
+def _closed(n=41):
+    t = np.linspace(0, 2 * np.pi, n)
+    t = t + 0.15 * np.sin(t)                     # uneven spacing
+    return np.column_stack([np.cos(t) + 0.3 * np.cos(2 * t), 0.6 * np.sin(t), 0.1 * np.sin(3 * t)])
+
+
+def test_periodic_curve_is_c2_across_the_closure():
+    pts = _closed()
+    crv, it = nurbs.interpolate_curve(pts, "periodic")
+    t = it.params
+    assert np.abs(crv(t) - pts).max() < 1e-12
+    for k in (1, 2):
+        d = crv(t[[0, -1]], deriv=k)
+        assert np.abs(d[0] - d[1]).max() < 1e-9 * np.abs(d).max()
+    with pytest.raises(ValueError, match="periodic end"):
+        nurbs.interpolate_curve(pts[:-1], "periodic")
+
+
+def test_periodic_surface_is_linear_and_closed():
+    g = _grid()                                   # u runs once around: first and last rows coincide
+    g[-1] = g[0]
+    srf, si = nurbs.interpolate_surface(g, "periodic", "natural")
+    assert np.abs(srf.grid(si.u.params, si.v.params) - g).max() < 1e-11
+    dg = np.random.default_rng(1).normal(size=g.shape)
+    dg[-1] = dg[0]
+    assert np.allclose(si.cps(g + dg), srf.cps + si.cp_derivative(dg))
+    v = np.linspace(*srf.vrange, 9)
+    u0, u1 = srf.urange
+    bu = [nurbs.basis_matrix(srf.uknots, [u], deriv=1)[0] for u in (u0, u1)]
+    bv = nurbs.basis_matrix(srf.vknots, v)
+    du = [np.einsum("i,ijc,kj->kc", b, srf.cps, bv) for b in bu]
+    assert np.abs(du[0] - du[1]).max() < 1e-9 * np.abs(du[0]).max()

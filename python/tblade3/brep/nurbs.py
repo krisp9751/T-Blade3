@@ -7,9 +7,12 @@ The interpolation follows EGADS ``EG_approximate(..., mDeg=0, tol)`` (``EG_splin
   give ``n + 2`` control points;
 - parameters by arc length, normalized to [0, 1]; for a grid, the normalized arc length of every row
   (column) is averaged, as EGADS does;
-- two end conditions per direction: ``"natural"`` (second derivative zero, EGADS ``endc = 0``) or
+- end conditions per direction: ``"natural"`` (second derivative zero, EGADS ``endc = 0``),
   ``"quadratic"`` (first derivative of the quadratic through the first three points, EGADS ``endc = 2``,
-  used by udpHubWedge for the meanline).
+  used by udpHubWedge for the meanline) or ``"periodic"`` (a closed curve whose first and last data points
+  coincide: first and second derivatives equal at the two ends, so the curve is C2 across the closure; the
+  knots stay clamped). EGADS has no periodic end; the blade uses it so that its trailing edge, where the
+  section closes, carries no crease (natural ends left a ~4 degree one on the TCT rotor).
 
 EGADS solves the same equations by iteration; here they are one linear solve. The collocation matrices are
 kept on the result, so a change of the data points maps to a change of the control points linearly
@@ -136,6 +139,12 @@ def collocation(params: np.ndarray, end: str = "natural") -> tuple[np.ndarray, n
     elif end == "quadratic":
         a[0] = basis_matrix(knots, params[:1], deriv=1)[0]
         a[-1] = basis_matrix(knots, params[-1:], deriv=1)[0]
+    elif end == "periodic":
+        ends = params[[0, -1]]
+        d1 = basis_matrix(knots, ends, deriv=1)
+        d2 = basis_matrix(knots, ends, deriv=2)
+        a[0] = d1[0] - d1[1]                 # C1 across the closure (right-hand side 0)
+        a[-1] = d2[0] - d2[1]                # C2
     else:
         raise ValueError(f"unknown end condition {end!r}")
     return a, knots
@@ -218,9 +227,20 @@ def interpolate_curve(points: np.ndarray, end: str = "natural",
                       params: np.ndarray | None = None) -> tuple[Curve, Interpolant]:
     """Cubic B-spline through every point (EGADS EG_spline1d)."""
     points = np.asarray(points, float)
+    if end == "periodic":
+        _check_closed(points, 0)
     p = arc_params(points) if params is None else np.asarray(params, float)
     it = Interpolant.build(p, end)
     return Curve(it.knots, it.apply(points)), it
+
+
+def _check_closed(data: np.ndarray, axis: int) -> None:
+    """A periodic end needs the first and last data rows along ``axis`` to coincide."""
+    d = np.moveaxis(np.asarray(data, float), axis, 0)
+    size = float(np.ptp(d.reshape(-1, d.shape[-1]), axis=0).max()) or 1.0
+    gap = float(np.abs(d[0] - d[-1]).max())
+    if gap > 1e-9 * size:
+        raise ValueError(f"periodic end: the first and last data points differ by {gap:.3g}")
 
 
 # ------------------------------------------------------------------------------------------- surfaces
@@ -286,6 +306,10 @@ def interpolate_surface(grid: np.ndarray, uend: str = "natural", vend: str = "na
                         vparams: np.ndarray | None = None) -> tuple[Surface, SurfaceInterpolant]:
     """Bicubic B-spline surface through every point of a (nu, nv, 3) grid (EGADS EG_spline2d)."""
     grid = np.asarray(grid, float)
+    if uend == "periodic":
+        _check_closed(grid, 0)
+    if vend == "periodic":
+        _check_closed(grid, 1)
     pu = grid_params(grid, 0) if uparams is None else np.asarray(uparams, float)
     pv = grid_params(grid, 1) if vparams is None else np.asarray(vparams, float)
     si = SurfaceInterpolant(Interpolant.build(pu, uend), Interpolant.build(pv, vend))

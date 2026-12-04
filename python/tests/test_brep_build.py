@@ -98,6 +98,21 @@ def test_blade_surface_through_section_points(row, tct_geometry):
     assert np.abs(bs.grid - bs.raw).max() < 0.02
 
 
+def test_trailing_edge_seam_is_smooth(row):
+    """The blade closes C2 at the TE (periodic u ends): no crease between u0 and u1 (natural ends left ~4 deg)."""
+    srf = row.blade_surface.surface
+    (u0, u1), v = srf.urange, np.linspace(*srf.vrange, 21)
+    normals = []
+    for u in (u0, u1):
+        bu = nurbs.basis_matrix(srf.uknots, [u], deriv=1)[0]
+        b0 = nurbs.basis_matrix(srf.uknots, [u])[0]
+        su = np.einsum("i,ijc,kj->kc", bu, srf.cps, nurbs.basis_matrix(srf.vknots, v))
+        sv = np.einsum("i,ijc,kj->kc", b0, srf.cps, nurbs.basis_matrix(srf.vknots, v, deriv=1))
+        n = np.cross(su, sv)
+        normals.append(n / np.linalg.norm(n, axis=1)[:, None])
+    assert np.arccos(np.clip((normals[0] * normals[1]).sum(1), -1, 1)).max() < 1e-6
+
+
 def test_options(tct_geometry):
     row = build.build_row(tct_geometry, build.BuildOptions(bore_radius=20.0, x_inlet=-5.0, x_outlet=75.0,
                                                           stations=61))
