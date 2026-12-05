@@ -82,6 +82,9 @@ class BuildOptions:
     x_outlet: float | None = None      # default: most downstream point of the extended meanlines
     cap_tol: float = 1e-3              # relative (to the largest radius) distance for moving end sections
     stations: int = 121                # axial stations of the periodic sheet
+    params: dict | None = None         # a baseline's parameterisation (``hgeom.read_params``): the blade's and the
+    #                                    sheet's interpolation parameters and the sheet's row layout, so that a
+    #                                    re-export's surfaces share the baseline's (u, v) (a mesh morph)
 
 
 # ------------------------------------------------------------------------------------- streamlines
@@ -237,7 +240,13 @@ def blade_surface(geo: Geometry, hub: Streamline, casing: Streamline, opts: Buil
         else:
             tip_on_casing = False
             notes.append(f"blade tip is {dist:.3g} off the casing (tip gap): closed by its own streamsurface")
-    srf, si = nurbs.interpolate_surface(grid, "periodic", "natural")
+    up = vp = None
+    if opts.params is not None:
+        up, vp = np.asarray(opts.params["blade_u"], float), np.asarray(opts.params["blade_v"], float)
+        if (len(up), len(vp)) != grid.shape[:2]:
+            raise ValueError(f"the baseline's blade parameterisation is {len(up)} x {len(vp)} points, this export's "
+                             f"{grid.shape[0]} x {grid.shape[1]}: the section points changed")
+    srf, si = nurbs.interpolate_surface(grid, "periodic", "natural", up, vp)
     npt = grid.shape[0]
     return BladeSurface(raw, grid, srf, si, float(si.u.params[npt // 2]), projections, tip_on_casing)
 
@@ -269,6 +278,17 @@ def meanline_rows(geo: Geometry, hub: Streamline, casing: Streamline, xs: np.nda
 def sheet_surface(geo: Geometry, hub: Streamline, casing: Streamline, nb: int, x_in: float, x_out: float,
                   bore: float, opts: BuildOptions) -> SheetSurface:
     xs = np.linspace(x_in, x_out, opts.stations)
+    if opts.params is not None:                       # the baseline's row layout and parameters
+        rows = [(str(kind), int(j), float(f)) for kind, j, f in opts.params["sheet_rows"]]
+        k = next(i for i, r in enumerate(rows) if r[0] == "hub")
+        grid = sheet_grid(geo, hub, casing, xs, bore, rows)
+        up, vp = np.asarray(opts.params["sheet_u"], float), np.asarray(opts.params["sheet_v"], float)
+        if (len(up), len(vp)) != grid.shape[:2]:
+            raise ValueError(f"the baseline's sheet parameterisation is {len(up)} x {len(vp)} points, this export's "
+                             f"{grid.shape[0]} x {grid.shape[1]}")
+        srf, si = nurbs.interpolate_surface(grid, "natural", "natural", up, vp)
+        pv = si.v.params
+        return SheetSurface(xs, grid, srf, si, rows, float(pv[0]), float(pv[k]), float(pv[-1]), math.pi / nb, bore)
     s, t, rh, rc = meanline_rows(geo, hub, casing, xs)
     nsec = s.shape[0]
     tol = opts.cap_tol * float(rc.max()) / float((rc - rh).mean())    # as a span fraction

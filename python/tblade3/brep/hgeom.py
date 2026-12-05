@@ -12,7 +12,9 @@ One zip file holding:
   (gmsh). Its faces are matched to the manifest's by ``centroid`` and ``area`` (version 1, per face).
 
 Version 1 also adds ``blade`` (``u_le``, ``u_range``, ``v_range`` of the blade surface; u runs around the
-section, v from root to tip).
+section, v from root to tip), and ``params``: the blade's and the periodic sheet's interpolation parameters and
+the sheet's row layout, which ``tb3 export --params-from`` gives a re-export (``read_params``) so its surfaces share
+this file's (u, v) (HANGAR's mesh morph).
 
 Nothing is converted: B-spline surfaces and curves are stored with their own control points and knots
 (the ones ``tblade3.brep.nurbs`` computed), revolved surfaces as their generatrix and axis, cylinders and
@@ -170,6 +172,11 @@ def write(row, path: str | Path, bodies=None, sensitivities=None, source: dict |
         "blade": {"u_le": float(row.blade_surface.u_le),
                   "u_range": [float(t) for t in row.blade_surface.surface.urange],
                   "v_range": [float(t) for t in row.blade_surface.surface.vrange]},
+        "params": {"blade_u": arr.put("params/blade_u", row.blade_surface.interp.u.params),
+                   "blade_v": arr.put("params/blade_v", row.blade_surface.interp.v.params),
+                   "sheet_u": arr.put("params/sheet_u", row.sheet.interp.u.params),
+                   "sheet_v": arr.put("params/sheet_v", row.sheet.interp.v.params),
+                   "sheet_rows": [[k, int(j), float(f)] for k, j, f in row.sheet.rows]},
         "notes": list(row.notes),
         "source": {},
         "surfaces": surfaces,
@@ -408,6 +415,20 @@ class HGeom:
                 for so in solids:
                     b.Add(comp, so)
                 self.bodies[name] = comp
+
+
+def read_params(path: str | Path) -> dict:
+    """A file's parameterisation (``params``) for ``BuildOptions.params``, without building its bodies."""
+    with zipfile.ZipFile(path) as z:
+        manifest = yaml.safe_load(z.read("manifest.yaml"))
+        if manifest.get("format") != FORMAT:
+            raise ValueError(f"{path} is not an .hgeom file")
+        rec = manifest.get("params")
+        if not rec:
+            raise ValueError(f"{path} has no parameterisation (exported before tblade3 kept one): export it again")
+        with np.load(io.BytesIO(z.read("arrays.npz"))) as npz:
+            return {"blade_u": npz[rec["blade_u"]], "blade_v": npz[rec["blade_v"]], "sheet_u": npz[rec["sheet_u"]],
+                    "sheet_v": npz[rec["sheet_v"]], "sheet_rows": [tuple(r) for r in rec["sheet_rows"]]}
 
 
 def read(path: str | Path) -> HGeom:

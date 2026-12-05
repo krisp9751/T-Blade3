@@ -23,6 +23,7 @@ class ExportRequest:
     x_outlet: float | None = None
     sensitivities: tuple[str, ...] = ()         # parameter names of the row (row-local, e.g. "sweep[4]")
     source: dict | None = None                  # provenance for the .hgeom; default: ``source_of`` at export time
+    params: dict | None = None                  # a baseline's parameterisation (``hgeom.read_params``)
 
 
 def local_names(case: Case, row_id: str, names: list[str]) -> list[str]:
@@ -54,7 +55,8 @@ def export_built_row(case: Case, row: BladeRow, geometry, request: ExportRequest
         raise TBlade3Error(f"B-Rep export needs OpenCASCADE (the OCP package): {exc}") from exc
     notes: list[str] = []
     formats = tuple(request.formats or export.FORMATS)
-    options = build.BuildOptions(bore_radius=request.bore_radius, x_inlet=request.x_inlet, x_outlet=request.x_outlet)
+    options = build.BuildOptions(bore_radius=request.bore_radius, x_inlet=request.x_inlet, x_outlet=request.x_outlet,
+                                 params=request.params)
     brep = build.build_row(geometry, options)
     notes.extend(brep.notes)
     sens = None

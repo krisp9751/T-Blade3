@@ -73,7 +73,12 @@ def cmd_export_csm(args) -> int:
 
 def cmd_export(args) -> int:
     from .export_geometry import ExportRequest, export_built_row, local_names
+    params = None
+    if args.params_from is not None:
+        from .brep import hgeom
+        params = hgeom.read_params(args.params_from)
     with Case.load(args.case) as case:
+        _apply_settings(case, args)
         if args.row is not None and args.row not in case.rows:
             raise ValueError(f"the case has no row {args.row!r} (rows: {', '.join(case.rows)})")
         rows = [args.row] if args.row is not None else list(case.rows)
@@ -85,7 +90,7 @@ def cmd_export(args) -> int:
             stem = args.stem or (name if len(case.rows) == 1 else f"{name}_row{rid}")
             request = ExportRequest(args.out, stem, tuple(args.bodies) if args.bodies else None, formats,
                                     args.bore_radius, args.x_inlet, args.x_outlet,
-                                    tuple(local_names(case, rid, args.sens or [])))
+                                    tuple(local_names(case, rid, args.sens or [])), params=params)
             row = case.rows[rid]
             files, notes = export_built_row(case, row, row.build(derivatives=False), request)
             print(f"row {rid}:")
@@ -144,6 +149,11 @@ def main(argv: list[str] | None = None) -> int:
     exp.add_argument("--x-inlet", type=float, help="axial position of the inlet plane (default: from the blade)")
     exp.add_argument("--x-outlet", type=float, help="axial position of the outlet plane (default: from the blade)")
     exp.add_argument("--sens", nargs="+", metavar="NAME", help="parameters whose sensitivities are stored (hgeom)")
+    exp.add_argument("--set", action="append", metavar="NAME=VALUE",
+                     help="set a parameter for this export only (repeatable; the case files are not changed)")
+    exp.add_argument("--params-from", type=Path, metavar="HGEOM",
+                     help="build the blade and periodic surfaces on this .hgeom's parameterisation (a re-export "
+                          "whose (u, v) match the baseline's, for a mesh morph)")
     exp.set_defaults(func=cmd_export)
 
     gui = sub.add_parser("gui", help="open the GUI")

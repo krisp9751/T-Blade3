@@ -207,3 +207,45 @@ def test_export_command_errors(case_dir, tmp_path, capsys):
     err = capsys.readouterr().err
     assert err.startswith("error:") and "Traceback" not in err
     assert main(["export", str(case_dir / "missing"), "-o", str(tmp_path)]) == 1
+
+
+def test_export_set_and_params_from(case_dir, tmp_path):
+    """``--set`` changes one export only (the case files stay as they were); ``--params-from`` builds the surfaces
+    on a baseline's (u, v): with no change it gives the baseline's control points exactly, and central differences
+    of ``--set`` exports equal the stored analytic d(cps)/dp (the derivative of a re-export with fixed params)."""
+    pytest.importorskip("OCP")
+    from tblade3.brep import hgeom
+    from tblade3.model import Case
+    files = {p.name: p.read_text() for p in case_dir.glob("*.dat")}
+    with Case.load(case_dir) as c:
+        p0 = c.get("row2.lean[3]")
+    common = ["--row", "2", "--bodies", "blade", "hub_wedge", "--formats", "hgeom", "--stem", "g"]
+
+    def export(name, *extra):
+        assert main(["export", str(case_dir), "-o", str(tmp_path / name), *common, *extra]) == 0
+        return hgeom.read(tmp_path / name / "g.hgeom")
+
+    base = export("base", "--sens", "row2.lean[3]")
+    path = tmp_path / "base" / "g.hgeom"
+    prm = hgeom.read_params(path)
+    assert len(prm["blade_u"]) > 100 and prm["sheet_rows"][0][0] == "bore"
+
+    def cps(h, name):
+        return h.arrays[h.manifest["surfaces"][name]["cps"]]
+
+    same = export("same", "--params-from", str(path))
+    for s in ("blade_ss", "periodic_lo"):
+        assert np.array_equal(cps(same, s), cps(base, s)), s
+    h = 1e-5
+    plus = export("plus", "--params-from", str(path), "--set", f"row2.lean[3]={p0 + h!r}")
+    minus = export("minus", "--params-from", str(path), "--set", f"row2.lean[3]={p0 - h!r}")
+    sens = base.manifest["sensitivities"]
+    k = sens["variables"].index("lean[3]")
+    for s in ("blade_ss", "periodic_lo"):
+        fd = (cps(plus, s) - cps(minus, s)) / (2 * h)
+        an = base.arrays[sens["surfaces"][s]][k]
+        assert np.abs(fd - an).max() < 1e-5 * np.abs(an).max(), s
+    assert not np.array_equal(cps(plus, "blade_ss"), cps(base, "blade_ss"))
+    assert {p.name: p.read_text() for p in case_dir.glob("*.dat")} == files       # --set wrote nothing
+    with pytest.raises(SystemExit, match="name=value"):
+        main(["export", str(case_dir), "-o", str(tmp_path / "bad"), *common, "--set", "row2.lean[3]"])
