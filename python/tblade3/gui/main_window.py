@@ -125,6 +125,7 @@ class MainWindow(QMainWindow):
         action("Save", lambda: self.save(), QKeySequence.Save, menus=[menu_file])
         action("Save as…", self.save_as_dialog, QKeySequence.SaveAs, menus=[menu_file], toolbar=False)
         self.export_action = action("Export geometry…", self.export_dialog, menus=[menu_file], toolbar=False)
+        self.hangar_action = action("Open in HANGAR Workbench…", self.open_in_hangar, menus=[menu_file], toolbar=True)
         bar.addSeparator()
         undo = self.controller.undo_stack.createUndoAction(self, "Undo")
         undo.setShortcut(QKeySequence.Undo)
@@ -228,6 +229,55 @@ class MainWindow(QMainWindow):
         box.setAttribute(Qt.WA_DeleteOnClose)
         box.open()
         self.export_box = box
+
+    def open_in_hangar(self) -> None:
+        """Save the active case (if needed) and launch HANGAR Workbench pointed at a .hangar project."""
+        import os
+        import shlex
+        import subprocess
+        from .. import paths as tb_paths
+
+        if self.controller.case is None or self.controller.case.folder is None:
+            QMessageBox.information(self, "T-Blade3", "Open or save a T-Blade3 case first.")
+            return
+        if not self.controller.undo_stack.isClean():
+            self.save()
+        case_dir = Path(self.controller.case.folder).resolve()
+        default_proj = case_dir.parent / f"{case_dir.name}.hangar"
+        proj_str, _ = QFileDialog.getSaveFileName(
+            self,
+            "Open or Create HANGAR Project for this T-Blade3 Case",
+            str(default_proj),
+            "HANGAR project (*.hangar)",
+        )
+        if not proj_str:
+            return
+        proj_path = Path(proj_str)
+        if proj_path.suffix != ".hangar":
+            proj_path = proj_path.with_name(proj_path.name + ".hangar")
+
+        # Locate HANGAR repo root (when T-Blade3 lives under <HANGAR>/tools/T-Blade3 or beside HANGAR)
+        repo = tb_paths.REPO_ROOT
+        hangar_root = repo.parents[1] if (repo.parent.name == "tools" and (repo.parents[1] / "hangar").is_dir()) else (
+            repo.parent / "HANGAR" if (repo.parent / "HANGAR" / "hangar").is_dir() else None
+        )
+        conda_root = Path(os.environ.get("HANGAR_CONDA", str(Path.home() / ".miniforge")))
+        hangar_env = os.environ.get("HANGAR_ENV", "hangar")
+        gpu_prefix = "/usr/local/bin/gpu " if Path("/usr/local/bin/gpu").exists() else ""
+        row_arg = f" --row {shlex.quote(str(self.current_row))}" if self.current_row else ""
+        create_cmd = (
+            f"if [ ! -f {shlex.quote(str(proj_path / 'project.yaml'))} ]; then "
+            f"hangar project new {shlex.quote(str(proj_path))} --tblade3 {shlex.quote(str(case_dir))}{row_arg}; fi"
+        )
+        launch_cmd = (
+            f"source {shlex.quote(str(conda_root / 'etc/profile.d/conda.sh'))} && "
+            f"conda activate {shlex.quote(hangar_env)} && "
+            f"{create_cmd} && "
+            f"{gpu_prefix}hangar gui {shlex.quote(str(proj_path))}"
+        )
+        env = {k: v for k, v in os.environ.items() if not k.startswith("BASH_FUNC_")}
+        subprocess.Popen(["bash", "-lc", launch_cmd], cwd=str(hangar_root or case_dir), env=env, start_new_session=True)
+        self._log(f"Launched HANGAR Workbench on {proj_path} (linked to {case_dir})")
 
     def _confirm_discard(self) -> bool:
         if self.controller.case is None or self.controller.undo_stack.isClean():
